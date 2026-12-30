@@ -117,6 +117,16 @@ sensor:
     on_value:
       then:
         - lambda: kw::ui.cabinet_c = x;
+  - platform: template
+    name: "Cabinet Cal Temp"
+    id: cabinet_temp_cal
+    unit_of_measurement: °F
+    lambda: |-
+      float offset = id(temp_cal_offset).state;
+      float offset_c = offset * 5.0f / 9.0f;
+      float c = id(cabinet_temp).state + offset_c;
+      float f = c * 9.0f / 5.0f + 32.0f;
+      return f;
   - platform: wifi_signal
     name: "WiFi signal"
     entity_category: diagnostic
@@ -327,6 +337,17 @@ number:
     on_value:
       then:
         - lambda: kw::ui.cal_kg = x;
+  - platform: template
+    name: "Temp Calibration Offset"
+    id: temp_cal_offset
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -20.0
+    max_value: 20.0
+    step: 0.1
+    unit_of_measurement: °F
+    mode: box
 
 button:
   - platform: template
