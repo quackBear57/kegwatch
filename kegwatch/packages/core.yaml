@@ -323,7 +323,7 @@ number:
     step: 5
     unit_of_measurement: s
     mode: box
-    - platform: template
+  - platform: template
     name: "05-Temp Calibration Offset"
     id: temp_cal_offset
     entity_category: config
