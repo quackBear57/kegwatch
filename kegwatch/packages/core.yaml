@@ -224,6 +224,7 @@ binary_sensor:
     id: door
     name: "Door"
     device_class: door
+    # inverted: true
     pin:
       number: ${pin_door}
       mode:
