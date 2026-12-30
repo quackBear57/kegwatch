@@ -341,6 +341,7 @@ number:
   - platform: template
     name: "Temp Calibration Offset"
     id: temp_cal_offset
+    entity_category: config
     optimistic: true
     restore_value: true
     initial_value: 0.0
