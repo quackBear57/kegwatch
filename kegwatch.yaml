@@ -47,7 +47,7 @@ packages:
 
 api:
   encryption:
-    key: !secret kegwatch_api_key
+    key: !secret kegwatch_encryption_key
 
 wifi:
   ssid: !remove
