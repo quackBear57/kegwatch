@@ -78,7 +78,7 @@ sensor:
 
   # ---- published ----
   - platform: template
-    name: "Keg ${n} weight"
+    name: "K${n}-01-Weight"
     id: keg${n}_weight
     unit_of_measurement: kg
     device_class: weight
@@ -89,7 +89,7 @@ sensor:
       if (!kw::connected(${n})) return NAN;
       return kw::kegs[${n} - 1].stable_kg();
   - platform: template
-    name: "Keg ${n} volume left"
+    name: "K${n}-02-Volume Left"
     id: keg${n}_left
     unit_of_measurement: L
     device_class: volume_storage
@@ -100,7 +100,20 @@ sensor:
       if (!kw::connected(${n})) return NAN;
       return kw::kegs[${n} - 1].volume_left_l();
   - platform: template
-    name: "Keg ${n} level"
+    name: "K${n}-03-Glasses Left"
+    id: keg${n}_glasses
+    icon: mdi:glass-mug-variant
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      if (!kw::connected(${n})) return NAN;
+      float v = kw::kegs[${n} - 1].volume_left_l();
+      float g = id(keg${n}_glass).state / 1000.0f;
+      if (std::isnan(v) || !(g > 0)) return NAN;
+      return floorf(v / g);
+  - platform: template
+    name: "K${n}-04-Level"
     id: keg${n}_pct
     unit_of_measurement: "%"
     state_class: measurement
@@ -115,20 +128,40 @@ sensor:
       float p = v / full * 100.0f;
       return p > 100 ? 100 : p;
   - platform: template
-    name: "Keg ${n} glasses left"
-    id: keg${n}_glasses
-    icon: mdi:glass-mug-variant
-    state_class: measurement
+    name: "K${n}-05-Pours Today"
+    id: keg${n}_today
+    icon: mdi:counter
+    state_class: total
     accuracy_decimals: 0
-    update_interval: 5s
-    lambda: |-
-      if (!kw::connected(${n})) return NAN;
-      float v = kw::kegs[${n} - 1].volume_left_l();
-      float g = id(keg${n}_glass).state / 1000.0f;
-      if (std::isnan(v) || !(g > 0)) return NAN;
-      return floorf(v / g);
+    update_interval: 10s
+    lambda: return id(keg${n}_pours_today);
   - platform: template
-    name: "Keg ${n} flow rate"
+    name: "K${n}-06-Pours Total"
+    id: keg${n}_total
+    icon: mdi:counter
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_pours_total);
+  - platform: template
+    name: "K${n}-07-Poured This Keg"
+    id: keg${n}_poured
+    unit_of_measurement: L
+    device_class: volume
+    state_class: total
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: return id(keg${n}_poured_l);
+  - platform: template
+    name: "K${n}-08-Last Pour"
+    id: keg${n}_last_pour
+    unit_of_measurement: mL
+    icon: mdi:beer
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_last_pour_ml);
+  - platform: template
+    name: "K${n}-10-Flow Rate"
     id: keg${n}_flow_rate
     unit_of_measurement: L/min
     state_class: measurement
@@ -140,40 +173,7 @@ sensor:
     lambda: |-
       return kw::kegs[${n} - 1].flow_lpm(millis());
   - platform: template
-    name: "Keg ${n} last pour"
-    id: keg${n}_last_pour
-    unit_of_measurement: mL
-    icon: mdi:beer
-    accuracy_decimals: 0
-    update_interval: 10s
-    lambda: return id(keg${n}_last_pour_ml);
-  - platform: template
-    name: "Keg ${n} pours today"
-    id: keg${n}_today
-    icon: mdi:counter
-    state_class: total
-    accuracy_decimals: 0
-    update_interval: 10s
-    lambda: return id(keg${n}_pours_today);
-  - platform: template
-    name: "Keg ${n} pours total"
-    id: keg${n}_total
-    icon: mdi:counter
-    state_class: total_increasing
-    accuracy_decimals: 0
-    update_interval: 10s
-    lambda: return id(keg${n}_pours_total);
-  - platform: template
-    name: "Keg ${n} poured this keg"
-    id: keg${n}_poured
-    unit_of_measurement: L
-    device_class: volume
-    state_class: total
-    accuracy_decimals: 1
-    update_interval: 10s
-    lambda: return id(keg${n}_poured_l);
-  - platform: template
-    name: "Keg ${n} raw counts"
+    name: "K${n} Raw Counts"
     id: keg${n}_raw_pub
     unit_of_measurement: counts # added to make HA render numeric line graph
     state_class: measurement # added to make HA render numeric line graph
@@ -184,32 +184,20 @@ sensor:
 
 binary_sensor:
   - platform: template
-    name: "Keg ${n} connected"
+    name: "K${n} Connected"
     id: keg${n}_connected
     device_class: connectivity
     entity_category: diagnostic
     lambda: return kw::connected(${n});
   - platform: template
-    name: "Keg ${n} pouring"
+    name: "K${n}-09-Pouring"
     id: keg${n}_pouring
     icon: mdi:beer
     lambda: return kw::kegs[${n} - 1].pouring();
 
 number:
   - platform: template
-    name: "Keg ${n} empty weight"
-    id: keg${n}_empty
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_value: 13.5
-    min_value: 0
-    max_value: 40
-    step: 0.1
-    unit_of_measurement: kg
-    mode: box
-  - platform: template
-    name: "Keg ${n} size"
+    name: "K${n}-01-Size"
     id: keg${n}_size
     entity_category: config
     optimistic: true
@@ -221,7 +209,19 @@ number:
     unit_of_measurement: L
     mode: box
   - platform: template
-    name: "Keg ${n} beer FG"
+    name: "K${n}-02-Empty Weight"
+    id: keg${n}_empty
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 13.5
+    min_value: 0
+    max_value: 40
+    step: 0.1
+    unit_of_measurement: kg
+    mode: box
+  - platform: template
+    name: "K${n}-03-Beer FG"
     id: keg${n}_fg
     entity_category: config
     optimistic: true
@@ -232,7 +232,7 @@ number:
     step: 0.001
     mode: box
   - platform: template
-    name: "Keg ${n} glass size"
+    name: "K${n}-04-Glass Size"
     id: keg${n}_glass
     entity_category: config
     optimistic: true
@@ -244,7 +244,7 @@ number:
     unit_of_measurement: mL
     mode: box
   - platform: template
-    name: "Keg ${n} flow K-factor"
+    name: "K${n}-08-Flow K-Factor"
     id: keg${n}_k
     entity_category: config
     optimistic: true
@@ -270,13 +270,13 @@ text:
 
 switch:
   - platform: template
-    name: "Keg ${n} flow meter installed"
+    name: "K${n}-06-Flow Meter Installed"
     id: keg${n}_has_flow
     entity_category: config
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF   # weight-only until a meter is fitted
   - platform: template
-    name: "Keg ${n} auto-calibrate flow"
+    name: "K${n}-07-Auto-Calibrate Flow"
     id: keg${n}_auto_k
     entity_category: config
     optimistic: true
@@ -284,7 +284,7 @@ switch:
 
 button:
   - platform: template
-    name: "Keg ${n} tare (empty scale)"
+    name: "K${n}-05-Tare (Empty Scale)"
     id: keg${n}_tare_btn
     entity_category: config
     on_press:
@@ -294,7 +294,7 @@ button:
           id(keg${n}_tare) = raw;
           kw::toast("K${n} tared", millis());
   - platform: template
-    name: "Keg ${n} calibrate (known weight)"
+    name: "99-K${n} Calibrate (Known Weight)"
     id: keg${n}_cal_btn
     entity_category: config
     on_press:
@@ -307,7 +307,7 @@ button:
           id(keg${n}_cpkg) = cpkg;
           kw::toast("K${n} calibrated", millis());
   - platform: template
-    name: "Keg ${n} new keg"
+    name: "K${n} New Keg"
     id: keg${n}_new_btn
     on_press:
       - lambda: |-
@@ -322,7 +322,7 @@ button:
             keg_id: !lambda return to_string(id(keg${n}_keg_id));
             beer: !lambda return id(keg${n}_beer).state;
   - platform: template
-    name: "Keg ${n} reset pour counters"
+    name: "K${n}-09-Reset Pour Counters"
     id: keg${n}_reset_btn
     entity_category: config
     on_press:

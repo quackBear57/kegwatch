@@ -280,7 +280,7 @@ switch:
     on_turn_off:
       - lambda: kw::ui.cleaning = false;
   - platform: template
-    name: "Lights follow door"
+    name: "01-Lights Follow Door"
     id: lights_follow_door
     entity_category: config
     optimistic: true
@@ -288,19 +288,7 @@ switch:
 
 number:
   - platform: template
-    name: "Door alarm delay"
-    id: door_alarm_delay
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_value: 120
-    min_value: 10
-    max_value: 1800
-    step: 5
-    unit_of_measurement: s
-    mode: box
-  - platform: template
-    name: "Lights off delay"
+    name: "02-Lights Off Delay"
     id: lights_off_delay
     entity_category: config
     optimistic: true
@@ -312,7 +300,19 @@ number:
     unit_of_measurement: s
     mode: box
   - platform: template
-    name: "Display sleep"
+    name: "03-Door Arm Delay"
+    id: door_alarm_delay
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 120
+    min_value: 10
+    max_value: 1800
+    step: 5
+    unit_of_measurement: s
+    mode: box
+  - platform: template
+    name: "04-Display Sleep"
     id: display_sleep
     entity_category: config
     optimistic: true
@@ -323,8 +323,20 @@ number:
     step: 5
     unit_of_measurement: s
     mode: box
+    - platform: template
+    name: "05-Temp Calibration Offset"
+    id: temp_cal_offset
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 0.0
+    min_value: -20.0
+    max_value: 20.0
+    step: 0.1
+    unit_of_measurement: °F
+    mode: box
   - platform: template
-    name: "Calibration weight"
+    name: "98-Calibration Weight"
     id: cal_weight
     entity_category: config
     optimistic: true
@@ -338,18 +350,6 @@ number:
     on_value:
       then:
         - lambda: kw::ui.cal_kg = x;
-  - platform: template
-    name: "Temp Calibration Offset"
-    id: temp_cal_offset
-    entity_category: config
-    optimistic: true
-    restore_value: true
-    initial_value: 0.0
-    min_value: -20.0
-    max_value: 20.0
-    step: 0.1
-    unit_of_measurement: °F
-    mode: box
 
 button:
   - platform: template
