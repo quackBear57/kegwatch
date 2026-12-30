@@ -179,7 +179,6 @@ sensor:
     state_class: measurement # added to make HA render numeric line graph
     accuracy_decimals: 0 # added to make HA render numeric line graph
     entity_category: diagnostic
-    accuracy_decimals: 0
     update_interval: 10s
     lambda: return id(keg${n}_raw_last);
 
