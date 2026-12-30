@@ -175,6 +175,9 @@ sensor:
   - platform: template
     name: "Keg ${n} raw counts"
     id: keg${n}_raw_pub
+    unit_of_measurement: counts # added to make HA render numeric line graph
+    state_class: measurement # added to make HA render numeric line graph
+    accuracy_decimals: 0 # added to make HA render numeric line graph
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s

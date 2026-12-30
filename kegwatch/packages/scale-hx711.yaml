@@ -5,9 +5,6 @@ sensor:
     internal: true
     dout_pin: GPIO${dout}
     clk_pin: GPIO${sck}
-    unit_of_measurement: counts # added to make HA render numeric line graph
-    state_class: measurement # added to make HA render numeric line graph
-    accuracy_decimals: 0 # added to make HA render numeric line graph
     gain: 128
     update_interval: 200ms
     filters:
