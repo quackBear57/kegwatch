@@ -1,0 +1,44 @@
+# NetBird peer (netbird-lite on ESP-IDF): the board joins the NetBird network
+# as its own peer, so the homeops ESPHome dashboard (a NetBird peer itself)
+# reaches it for OTA, logs and the API from anywhere it has WiFi.
+#
+# Needs in secrets.yaml:
+#   kegwatch_netbird_setup_key: a one-off setup key whose auto-group is only
+#   this device (e.g. iot-kegwatch). It is sent only for the first
+#   registration; the device key then lives in NVS.
+# NetBird side: a policy from the dashboard's group to the device's group,
+# TCP 6053 (API) and 3232 (OTA), as single ports (port ranges never reach it).
+# After it registers, set wifi.use_address to its NetBird IP.
+external_components:
+  - source:
+      type: local
+      path: kegwatch/components
+    components: [netbird]
+
+netbird:
+  management_url: https://edge.gddnet.io
+  setup_key: !secret kegwatch_netbird_setup_key
+  hostname: ${name}
+  ip_address:
+    name: "NetBird address"
+  status:
+    name: "NetBird status"
+  connected:
+    name: "NetBird connected"
+
+wifi:
+  # modem sleep adds up to a beacon interval to every packet over the relay
+  power_save_mode: none
+
+# heap check: netbird-lite takes ~65 KB while connected
+debug:
+  update_interval: 60s
+
+sensor:
+  - platform: debug
+    free:
+      name: "Free heap"
+      entity_category: diagnostic
+    block:
+      name: "Largest free block"
+      entity_category: diagnostic

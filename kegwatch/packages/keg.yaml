@@ -1,0 +1,410 @@
+# One keg port: HX711 scale + flow meter, all per-keg entities.
+# Included 4x from the device file with vars {n, dout, sck, flow}.
+defaults:
+  n: "1"
+  dout: "4"
+  sck: "5"
+  flow: "6"
+
+globals:
+  - id: keg${n}_tare            # raw HX711 counts with the empty platform
+    type: float
+    restore_value: true
+    initial_value: "${default_tare_counts}"
+  - id: keg${n}_cpkg            # HX711 counts per kg
+    type: float
+    restore_value: true
+    initial_value: "${default_counts_per_kg}"
+  - id: keg${n}_raw_last
+    type: float
+    initial_value: "NAN"
+  - id: keg${n}_pulse_prev
+    type: uint32_t
+    initial_value: "0"
+  - id: keg${n}_pours_total
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: keg${n}_pours_today
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: keg${n}_day
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: keg${n}_keg_id
+    type: uint32_t
+    restore_value: true
+    initial_value: "1"
+  - id: keg${n}_last_pour_ml
+    type: float
+    restore_value: true
+    initial_value: "0"
+  - id: keg${n}_poured_l        # poured from the current keg
+    type: float
+    restore_value: true
+    initial_value: "0"
+
+sensor:
+  # The scale's raw counts come from scale-hx711.yaml (hardware) or
+  # scale-canvas.yaml (Velxio canvas HX711); both call keg${n}_on_raw.
+
+  - platform: pulse_counter
+    id: keg${n}_flow_counter
+    internal: true
+    pin:
+      number: GPIO${flow}
+      mode:
+        input: true
+        pullup: true
+    use_pcnt: ${use_pcnt}
+    update_interval: 250ms
+    total:
+      id: keg${n}_flow_total
+      internal: true
+      on_value:
+        then:
+          - lambda: |-
+              const uint32_t t = (uint32_t) x;
+              const uint32_t p = id(keg${n}_pulse_prev);
+              if (t >= p) {
+                kw::kegs[${n} - 1].add_pulses(t - p, millis());
+                // emulation only: a canvas flow meter "pours" off the canvas scale
+                if (kw::sim.canvas_ppl > 0)
+                  kw::sim.poured_kg[${n} - 1] += (t - p) / kw::sim.canvas_ppl * kw::kegs[${n} - 1].sg * 0.998f;
+              }
+              id(keg${n}_pulse_prev) = t;
+
+  # ---- published ----
+  - platform: template
+    name: "Keg ${n} weight"
+    id: keg${n}_weight
+    unit_of_measurement: kg
+    device_class: weight
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: |-
+      if (!kw::connected(${n})) return NAN;
+      return kw::kegs[${n} - 1].stable_kg();
+  - platform: template
+    name: "Keg ${n} volume left"
+    id: keg${n}_left
+    unit_of_measurement: L
+    device_class: volume_storage
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: |-
+      if (!kw::connected(${n})) return NAN;
+      return kw::kegs[${n} - 1].volume_left_l();
+  - platform: template
+    name: "Keg ${n} level"
+    id: keg${n}_pct
+    unit_of_measurement: "%"
+    state_class: measurement
+    icon: mdi:keg
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      if (!kw::connected(${n})) return NAN;
+      float v = kw::kegs[${n} - 1].volume_left_l();
+      float full = id(keg${n}_size).state;
+      if (std::isnan(v) || !(full > 0)) return NAN;
+      float p = v / full * 100.0f;
+      return p > 100 ? 100 : p;
+  - platform: template
+    name: "Keg ${n} glasses left"
+    id: keg${n}_glasses
+    icon: mdi:glass-mug-variant
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      if (!kw::connected(${n})) return NAN;
+      float v = kw::kegs[${n} - 1].volume_left_l();
+      float g = id(keg${n}_glass).state / 1000.0f;
+      if (std::isnan(v) || !(g > 0)) return NAN;
+      return floorf(v / g);
+  - platform: template
+    name: "Keg ${n} flow rate"
+    id: keg${n}_flow_rate
+    unit_of_measurement: L/min
+    state_class: measurement
+    icon: mdi:water-pump
+    accuracy_decimals: 2
+    update_interval: 1s
+    filters:
+      - delta: 0.05
+    lambda: |-
+      return kw::kegs[${n} - 1].flow_lpm(millis());
+  - platform: template
+    name: "Keg ${n} last pour"
+    id: keg${n}_last_pour
+    unit_of_measurement: mL
+    icon: mdi:beer
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_last_pour_ml);
+  - platform: template
+    name: "Keg ${n} pours today"
+    id: keg${n}_today
+    icon: mdi:counter
+    state_class: total
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_pours_today);
+  - platform: template
+    name: "Keg ${n} pours total"
+    id: keg${n}_total
+    icon: mdi:counter
+    state_class: total_increasing
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_pours_total);
+  - platform: template
+    name: "Keg ${n} poured this keg"
+    id: keg${n}_poured
+    unit_of_measurement: L
+    device_class: volume
+    state_class: total
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: return id(keg${n}_poured_l);
+  - platform: template
+    name: "Keg ${n} raw counts"
+    id: keg${n}_raw_pub
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(keg${n}_raw_last);
+
+binary_sensor:
+  - platform: template
+    name: "Keg ${n} connected"
+    id: keg${n}_connected
+    device_class: connectivity
+    entity_category: diagnostic
+    lambda: return kw::connected(${n});
+  - platform: template
+    name: "Keg ${n} pouring"
+    id: keg${n}_pouring
+    icon: mdi:beer
+    lambda: return kw::kegs[${n} - 1].pouring();
+
+number:
+  - platform: template
+    name: "Keg ${n} empty weight"
+    id: keg${n}_empty
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 13.5
+    min_value: 0
+    max_value: 40
+    step: 0.1
+    unit_of_measurement: kg
+    mode: box
+  - platform: template
+    name: "Keg ${n} size"
+    id: keg${n}_size
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 19.53 # 5.16gal (1/6 bbl)
+    min_value: 1
+    max_value: 60
+    step: 0.01
+    unit_of_measurement: L
+    mode: box
+  - platform: template
+    name: "Keg ${n} beer FG"
+    id: keg${n}_fg
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 1.010
+    min_value: 0.990
+    max_value: 1.100
+    step: 0.001
+    mode: box
+  - platform: template
+    name: "Keg ${n} glass size"
+    id: keg${n}_glass
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 473
+    min_value: 50
+    max_value: 1000
+    step: 1
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    name: "Keg ${n} flow K-factor"
+    id: keg${n}_k
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: ${default_k_factor}
+    min_value: 100
+    max_value: 20000
+    step: 0.1
+    unit_of_measurement: pulses/L
+    mode: box
+
+text:
+  - platform: template
+    name: "Keg ${n} beer"
+    id: keg${n}_beer
+    icon: mdi:beer
+    optimistic: true
+    restore_value: true
+    initial_value: "Keg ${n}"
+    min_length: 0
+    max_length: 24
+    mode: text
+
+switch:
+  - platform: template
+    name: "Keg ${n} flow meter installed"
+    id: keg${n}_has_flow
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF   # weight-only until a meter is fitted
+  - platform: template
+    name: "Keg ${n} auto-calibrate flow"
+    id: keg${n}_auto_k
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+button:
+  - platform: template
+    name: "Keg ${n} tare (empty scale)"
+    id: keg${n}_tare_btn
+    entity_category: config
+    on_press:
+      - lambda: |-
+          float raw = id(keg${n}_raw_last);
+          if (std::isnan(raw)) { kw::toast("No scale on K${n}", millis()); return; }
+          id(keg${n}_tare) = raw;
+          kw::toast("K${n} tared", millis());
+  - platform: template
+    name: "Keg ${n} calibrate (known weight)"
+    id: keg${n}_cal_btn
+    entity_category: config
+    on_press:
+      - lambda: |-
+          float raw = id(keg${n}_raw_last);
+          float kg = id(cal_weight).state;
+          if (std::isnan(raw) || !(kg > 0)) { kw::toast("Cal failed K${n}", millis()); return; }
+          float cpkg = (raw - id(keg${n}_tare)) / kg;
+          if (fabsf(cpkg) < 10) { kw::toast("Cal: no load K${n}", millis()); return; }
+          id(keg${n}_cpkg) = cpkg;
+          kw::toast("K${n} calibrated", millis());
+  - platform: template
+    name: "Keg ${n} new keg"
+    id: keg${n}_new_btn
+    on_press:
+      - lambda: |-
+          id(keg${n}_keg_id) += 1;
+          id(keg${n}_poured_l) = 0;
+          kw::toast("K${n}: new keg", millis());
+      - homeassistant.event:
+          event: esphome.kegwatch_keg
+          data:
+            device: ${name}
+            port: "${n}"
+            keg_id: !lambda return to_string(id(keg${n}_keg_id));
+            beer: !lambda return id(keg${n}_beer).state;
+  - platform: template
+    name: "Keg ${n} reset pour counters"
+    id: keg${n}_reset_btn
+    entity_category: config
+    on_press:
+      - lambda: |-
+          id(keg${n}_pours_total) = 0;
+          id(keg${n}_pours_today) = 0;
+          id(keg${n}_poured_l) = 0;
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          auto &k = kw::kegs[${n} - 1];
+          const uint32_t now = millis();
+          // config -> engine
+          k.port = ${n};
+          if (id(keg${n}_fg).state > 0.9f) k.sg = id(keg${n}_fg).state;
+          if (!std::isnan(id(keg${n}_empty).state)) k.empty_kg = id(keg${n}_empty).state;
+          if (id(keg${n}_size).state > 0) k.full_l = id(keg${n}_size).state;
+          k.flow_enabled = id(keg${n}_has_flow).state;
+          k.auto_k = id(keg${n}_auto_k).state;
+          k.cleaning = id(cleaning_mode).state;
+          if (k.take_k_changed()) {
+            auto call = id(keg${n}_k).make_call();
+            call.set_value(k.k_ppl);
+            call.perform();
+            ESP_LOGI("kegwatch", "K%d auto-calibrated K-factor -> %.1f pulses/L", ${n}, k.k_ppl);
+          } else if (id(keg${n}_k).state > 0 && fabsf(id(keg${n}_k).state - k.k_ppl) > 0.05f) {
+            k.k_ppl = id(keg${n}_k).state;
+          }
+          if (k.take_refill()) ESP_LOGI("kegwatch", "K%d weight jumped up: keg swapped?", ${n});
+
+          // daily counter reset (bar day starts 04:00 local)
+          if (kw::ui.day_key != 0 && id(keg${n}_day) != kw::ui.day_key) {
+            id(keg${n}_day) = kw::ui.day_key;
+            id(keg${n}_pours_today) = 0;
+          }
+
+          // finished pours -> counters + outbox
+          while (k.has_record()) {
+            kw::PourRecord r = k.pop_record();
+            bool counted = !(r.flags & (kw::FLAG_CLEANING | kw::FLAG_KICKED)) && r.volume_l > 0.02f;
+            if (counted) {
+              id(keg${n}_pours_total) += 1;
+              id(keg${n}_pours_today) += 1;
+              id(keg${n}_poured_l) += r.volume_l;
+              id(keg${n}_last_pour_ml) = r.volume_l * 1000.0f;
+            }
+            id(pour_seq) += 1;
+            auto t = id(sntp_time).now();
+            kw::queue_record(r, id(pour_seq), id(keg${n}_keg_id), id(keg${n}_beer).state,
+                             t.is_valid() ? (int64_t) t.timestamp : 0);
+            ESP_LOGI("kegwatch", "K%d pour #%u: %.0f ml (flow %.0f, weight %.0f) flags=%s", ${n},
+                     (unsigned) id(pour_seq), r.volume_l * 1000, r.volume_flow_l * 1000,
+                     r.volume_weight_l * 1000, kw::flags_str(r.flags).c_str());
+            if (r.flags & kw::FLAG_KICKED) kw::toast("K${n} kicked/foam!", now, 4000);
+          }
+
+          // screen view
+          auto &v = kw::ui.keg[${n} - 1];
+          v.connected = kw::connected(${n});
+          v.pouring = k.pouring();
+          v.flow_meter = k.flow_enabled;
+          v.name = id(keg${n}_beer).state;
+          v.left_l = k.volume_left_l();
+          float full = id(keg${n}_size).state;
+          v.pct = (!std::isnan(v.left_l) && full > 0) ? std::min(100.0f, v.left_l / full * 100.0f) : NAN;
+          float g = id(keg${n}_glass).state / 1000.0f;
+          v.pints = (!std::isnan(v.left_l) && g > 0) ? floorf(v.left_l / g) : NAN;
+          v.last_ml = id(keg${n}_last_pour_ml);
+          v.today = id(keg${n}_pours_today);
+          v.pour_l = k.current_pour_l();
+          v.flow_lpm = k.flow_lpm(now);
+
+script:
+  - id: keg${n}_on_raw          # a new raw HX711 reading for this port
+    parameters:
+      x: float
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          kw::last_raw_ms[${n} - 1] = now;
+          id(keg${n}_raw_last) = x;
+          float cpkg = id(keg${n}_cpkg);
+          if (cpkg == 0) cpkg = 1;
+          float kg = (x - id(keg${n}_tare)) / cpkg - kw::sim.poured_kg[${n} - 1];
+          kw::kegs[${n} - 1].set_weight(kg, now);

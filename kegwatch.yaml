@@ -1,0 +1,61 @@
+# kegwatch: real hardware on a 30-pin ESP32 DevKit V1 (ESP32-WROOM-32).
+# Pin map and boot-pin rules: docs/WIRING.md "ESP32 DevKit V1". For the
+# ESP32-S3-DevKitC-1 or the kegwatch PCB, delete the board/pin_* lines and use
+# the S3 pins in the keg packages below (core.yaml has the S3 defaults).
+# Flash it once over USB, then OTA. Calibrate each scale: menu -> "Tare empty
+# scale", put the "Calibration weight" on it, menu -> "Calibrate".
+substitutions:
+  name: kegwatch
+  friendly_name: Kegwatch
+  timezone: America/Chicago
+  board: esp32dev
+  variant: esp32
+  pin_sda: GPIO21
+  pin_scl: GPIO22
+  pin_temp: GPIO17       # TX2
+  pin_btn_a: GPIO18      # NEXT
+  pin_btn_b: GPIO19      # OK
+  pin_door: GPIO23
+  pin_light: GPIO4       # light MOSFET module PWM
+  # buttons pull to GND (internal pull-ups)
+  btn_inverted: "true"
+  btn_pullup: "true"
+  use_pcnt: "true"
+  # placeholders until calibrated: 4x 50 kg half-bridge cells on a HX711
+  # (gain 128, ~4.3 V excitation) give roughly 10750 counts per kg
+  default_tare_counts: "0"
+  default_counts_per_kg: "10750"
+  # typical 1/4" barbed Hall beer meters are ~5000-6000 pulses/L; auto-cal fixes it
+  default_k_factor: "5600"
+  pour_topic: kegwatch/${name}/pour
+  log_level: INFO
+  api_reboot_timeout: 15min
+  oled_interval: 250ms
+
+packages:
+  core: !include kegwatch/packages/core.yaml
+  keg1: !include { file: kegwatch/packages/keg.yaml, vars: { n: "1", dout: "36", sck: "25", flow: "32" } }
+  scale1: !include { file: kegwatch/packages/scale-hx711.yaml, vars: { n: "1", dout: "36", sck: "25" } }
+  keg2: !include { file: kegwatch/packages/keg.yaml, vars: { n: "2", dout: "39", sck: "26", flow: "33" } }
+  scale2: !include { file: kegwatch/packages/scale-hx711.yaml, vars: { n: "2", dout: "39", sck: "26" } }
+  keg3: !include { file: kegwatch/packages/keg.yaml, vars: { n: "3", dout: "34", sck: "27", flow: "5" } }
+  scale3: !include { file: kegwatch/packages/scale-hx711.yaml, vars: { n: "3", dout: "34", sck: "27" } }
+  keg4: !include { file: kegwatch/packages/keg.yaml, vars: { n: "4", dout: "35", sck: "14", flow: "15" } }
+  scale4: !include { file: kegwatch/packages/scale-hx711.yaml, vars: { n: "4", dout: "35", sck: "14" } }
+  # remote access over NetBird (OTA/logs/API from anywhere); delete to build without
+  netbird: !include kegwatch/packages/netbird.yaml
+
+api:
+  encryption:
+    key: !secret kegwatch_api_key
+
+wifi:
+  ssid: !remove
+  password: !remove
+  networks:
+    - ssid: !secret kegwatch_wifi_ssid
+      password: !secret kegwatch_wifi_password
+      priority: 10
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 1

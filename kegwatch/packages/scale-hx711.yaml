@@ -1,0 +1,21 @@
+# Keg port scale, real hardware: ESPHome's HX711 driver (vars n, dout, sck).
+sensor:
+  - platform: hx711
+    id: keg${n}_raw
+    internal: true
+    dout_pin: GPIO${dout}
+    clk_pin: GPIO${sck}
+    unit_of_measurement: counts # added to make HA render numeric line graph
+    state_class: measurement # added to make HA render numeric line graph
+    accuracy_decimals: 0 # added to make HA render numeric line graph
+    gain: 128
+    update_interval: 200ms
+    filters:
+      - median:
+          window_size: 5
+          send_every: 1
+          send_first_at: 1
+    on_value:
+      - script.execute:
+          id: keg${n}_on_raw
+          x: !lambda return x;

@@ -1,0 +1,528 @@
+# kegwatch controller core: board, display + 2 buttons, door, cabinet
+# temperature, one light channel, door alarm and pour-record delivery.
+# Pin map: docs/PLAN.md "Pin map". Per-keg parts: kegwatch/packages/keg.yaml.
+
+# Board and pin defaults = ESP32-S3-DevKitC-1 (docs/WIRING.md). A top-level
+# file overrides any of these, e.g. kegwatch.yaml for the 30-pin ESP32 DevKit V1.
+substitutions:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  pin_sda: GPIO1
+  pin_scl: GPIO2
+  pin_temp: GPIO39
+  pin_btn_a: GPIO12
+  pin_btn_b: GPIO13
+  pin_door: GPIO14
+  pin_light: GPIO41
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: "kegwatch keg monitor"
+  project:
+    name: kegwatch.controller
+    version: "0.1.0"
+  includes:
+    - kegwatch/kw_engine.h
+    - kegwatch/kw_ui.h
+    - kegwatch/kw_canvas.h
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          kw::ui.last_activity_ms = millis();
+
+esp32:
+  board: ${board}
+  variant: ${variant}
+  framework:
+    type: esp-idf
+
+preferences:
+  flash_write_interval: 5min   # pour counters: limit flash wear
+
+logger:
+  level: ${log_level}
+  logs:
+    hx711: ERROR        # empty keg ports would warn 5x a second
+    component: ERROR
+
+api:
+  reboot_timeout: ${api_reboot_timeout}
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${name} fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+
+globals:
+  - id: pour_seq          # device-wide monotonic pour id
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: lights_by_door    # the door turned the lights on (so the door may turn them off)
+    type: bool
+    initial_value: "false"
+
+i2c:
+  id: bus_a
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  frequency: 400kHz
+
+font:
+  - file: "gfonts://Roboto Condensed"
+    id: f_s
+    size: 11
+  - file: "gfonts://Roboto Condensed@700"
+    id: f_m
+    size: 14
+  - file: "gfonts://Roboto Condensed@700"
+    id: f_l
+    size: 26
+    glyphs: "0123456789%. mlL-!:sEAKDOPNR"
+
+display:
+  - platform: ssd1306_i2c
+    id: oled
+    model: "SSD1306 128x64"
+    address: 0x3C
+    update_interval: ${oled_interval}
+    rotation: 180
+    lambda: |-
+      kw::draw(it, id(f_s), id(f_m), id(f_l), millis());
+
+one_wire:
+  - platform: gpio
+    pin: ${pin_temp}
+
+sensor:
+  - platform: dallas_temp
+    name: "Cabinet temperature"
+    id: cabinet_temp
+    update_interval: 15s
+    on_value:
+      then:
+        - lambda: kw::ui.cabinet_c = x;
+  - platform: wifi_signal
+    name: "WiFi signal"
+    entity_category: diagnostic
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+  - platform: template
+    name: "Pour log backlog"
+    id: outbox_size
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: return kw::outbox.size();
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP address"
+      entity_category: diagnostic
+      on_value:
+        then:
+          - lambda: kw::ui.ip = x;
+
+binary_sensor:
+  # ---- buttons: A = next / menu, B = OK / lights ----
+  - platform: gpio
+    id: btn_a
+    name: "Button A"
+    internal: true
+    pin:
+      number: ${pin_btn_a}
+      inverted: ${btn_inverted}
+      mode:
+        input: true
+        pullup: ${btn_pullup}
+    filters:
+      - delayed_on_off: 20ms
+    on_press:
+      - script.execute: wake
+    on_click:
+      - min_length: 20ms
+        max_length: 600ms
+        then:
+          - lambda: |-
+              if (kw::ui.door_alarm && !kw::ui.silenced) { kw::ui.silenced = true; return; }
+              if (kw::ui.menu) kw::ui.menu_item = (kw::ui.menu_item + 1) % kw::NMENU;
+              else kw::ui.page = (kw::ui.page + 1) % kw::NPAGES;
+      - min_length: 800ms
+        max_length: 5s
+        then:
+          - lambda: |-
+              if (kw::ui.menu) { kw::ui.menu = false; return; }
+              kw::ui.menu = true;
+              kw::ui.menu_item = 0;
+              kw::ui.menu_keg = (kw::ui.page >= 1 && kw::ui.page <= kw::NKEGS) ? kw::ui.page : 1;
+  - platform: gpio
+    id: btn_b
+    name: "Button B"
+    internal: true
+    pin:
+      number: ${pin_btn_b}
+      inverted: ${btn_inverted}
+      mode:
+        input: true
+        pullup: ${btn_pullup}
+    filters:
+      - delayed_on_off: 20ms
+    on_press:
+      - script.execute: wake
+    on_click:
+      - min_length: 20ms
+        max_length: 600ms
+        then:
+          - if:
+              condition:
+                lambda: return kw::ui.door_alarm && !kw::ui.silenced;
+              then:
+                - script.execute: ack_alarms_now
+              else:
+                - if:
+                    condition:
+                      lambda: return kw::ui.menu;
+                    then:
+                      - script.execute: menu_select
+                    else:
+                      - script.execute: toggle_lights
+      - min_length: 800ms
+        max_length: 5s
+        then:
+          - script.execute: ack_alarms_now
+
+  # ---- door (reed: magnet near = closed = LOW) ----
+  - platform: gpio
+    id: door
+    name: "Door"
+    device_class: door
+    pin:
+      number: ${pin_door}
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 100ms
+    on_press:
+      - script.execute: { id: door_event, open: true }
+    on_release:
+      - script.execute: { id: door_event, open: false }
+
+  # ---- alarm states for HA ----
+  - platform: template
+    name: "Door alarm"
+    id: door_alarm_bs
+    device_class: problem
+    lambda: return kw::ui.door_alarm;
+    on_press:
+      - homeassistant.event:
+          event: esphome.kegwatch_alarm
+          data:
+            device: ${name}
+            alarm: door
+
+output:
+  - platform: ledc
+    id: out_light
+    pin: ${pin_light}
+    frequency: 2000Hz
+
+light:
+  - platform: monochromatic
+    id: cabinet_light
+    name: "Cabinet light"
+    output: out_light
+    restore_mode: RESTORE_DEFAULT_OFF
+    default_transition_length: 400ms
+    on_turn_on:
+      - lambda: kw::ui.lights_on = true;
+    on_turn_off:
+      - lambda: kw::ui.lights_on = false;
+
+switch:
+  - platform: template
+    name: "Cleaning mode"
+    id: cleaning_mode
+    icon: mdi:spray-bottle
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: kw::ui.cleaning = true;
+    on_turn_off:
+      - lambda: kw::ui.cleaning = false;
+  - platform: template
+    name: "Lights follow door"
+    id: lights_follow_door
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+number:
+  - platform: template
+    name: "Door alarm delay"
+    id: door_alarm_delay
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 120
+    min_value: 10
+    max_value: 1800
+    step: 5
+    unit_of_measurement: s
+    mode: box
+  - platform: template
+    name: "Lights off delay"
+    id: lights_off_delay
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 10
+    min_value: 0
+    max_value: 600
+    step: 1
+    unit_of_measurement: s
+    mode: box
+  - platform: template
+    name: "Display sleep"
+    id: display_sleep
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 60
+    min_value: 0
+    max_value: 3600
+    step: 5
+    unit_of_measurement: s
+    mode: box
+  - platform: template
+    name: "Calibration weight"
+    id: cal_weight
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 10
+    min_value: 0.5
+    max_value: 100
+    step: 0.1
+    unit_of_measurement: kg
+    mode: box
+    on_value:
+      then:
+        - lambda: kw::ui.cal_kg = x;
+
+button:
+  - platform: template
+    name: "Acknowledge alarms"
+    id: ack_alarms
+    icon: mdi:bell-check
+    on_press:
+      - script.execute: ack_alarms_now
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
+
+script:
+  # dismiss the door-alarm screen (it comes back on the next door opening)
+  - id: ack_alarms_now
+    then:
+      - lambda: |-
+          kw::ui.silenced = true;
+          kw::toast("Alarm acknowledged", millis());
+
+  # door changes go through a script so the sim self-test can drive
+  # them too (kegwatch/packages/selftest.yaml)
+  - id: door_event
+    mode: restart            # a new change cancels a pending lights-off delay
+    parameters:
+      open: bool
+    then:
+      - if:
+          condition:
+            lambda: return open;
+          then:
+            - lambda: |-
+                kw::ui.door_open = true;
+                kw::ui.door_open_since = millis();
+            - script.execute: wake
+            - if:
+                condition:
+                  and:
+                    - switch.is_on: lights_follow_door
+                    - light.is_off: cabinet_light
+                then:
+                  - lambda: id(lights_by_door) = true;
+                  - light.turn_on: cabinet_light
+          else:
+            - lambda: |-
+                kw::ui.door_open = false;
+                kw::ui.door_alarm = false;
+                kw::ui.silenced = false;
+            - if:
+                condition:
+                  lambda: return id(lights_by_door);
+                then:
+                  - delay: !lambda return (uint32_t) (id(lights_off_delay).state * 1000);
+                  - if:
+                      condition:
+                        lambda: return !kw::ui.door_open;
+                      then:
+                        - lambda: id(lights_by_door) = false;
+                        - light.turn_off: cabinet_light
+
+  - id: wake
+    then:
+      - lambda: |-
+          kw::ui.last_activity_ms = millis();
+          if (kw::ui.asleep) { id(oled).turn_on(); kw::ui.asleep = false; }
+
+  - id: toggle_lights
+    then:
+      - lambda: id(lights_by_door) = false;
+      - if:
+          condition:
+            light.is_on: cabinet_light
+          then:
+            - light.turn_off: cabinet_light
+          else:
+            - light.turn_on: cabinet_light
+
+  - id: menu_select
+    then:
+      - lambda: |-
+          const int k = kw::ui.menu_keg;
+          const int item = kw::ui.menu_item;
+          switch (item) {
+            case 0:  // tare
+              if (k == 1) id(keg1_tare_btn).press(); else if (k == 2) id(keg2_tare_btn).press();
+              else if (k == 3) id(keg3_tare_btn).press(); else id(keg4_tare_btn).press();
+              break;
+            case 1:  // new keg
+              if (k == 1) id(keg1_new_btn).press(); else if (k == 2) id(keg2_new_btn).press();
+              else if (k == 3) id(keg3_new_btn).press(); else id(keg4_new_btn).press();
+              break;
+            case 2:  // calibrate with the "Calibration weight" on the platform
+              if (k == 1) id(keg1_cal_btn).press(); else if (k == 2) id(keg2_cal_btn).press();
+              else if (k == 3) id(keg3_cal_btn).press(); else id(keg4_cal_btn).press();
+              break;
+            case 3:
+              id(cleaning_mode).toggle();
+              break;
+            case 4: {
+              switch_::Switch *s = k == 1 ? id(keg1_has_flow) : k == 2 ? id(keg2_has_flow)
+                                 : k == 3 ? id(keg3_has_flow) : id(keg4_has_flow);
+              s->toggle();
+              break;
+            }
+            default:
+              break;
+          }
+          kw::ui.menu = false;
+
+  # One pour record -> Home Assistant event (the HA side logs it; see ha/).
+  - id: publish_pour_event
+    mode: queued
+    max_runs: 10
+    parameters:
+      port: int
+      pour_id: int
+      keg_id: int
+      beer: string
+      started_at: string
+      duration_s: float
+      volume_ml: float
+      volume_flow_ml: float
+      volume_weight_ml: float
+      flags: string
+    then:
+      - homeassistant.event:
+          event: esphome.kegwatch_pour
+          data:
+            device: ${name}
+            port: !lambda return to_string(port);
+            pour_id: !lambda return to_string(pour_id);
+            keg_id: !lambda return to_string(keg_id);
+            beer: !lambda return beer;
+            started_at: !lambda return started_at;
+            duration_s: !lambda return str_sprintf("%.1f", duration_s);
+            volume_ml: !lambda return str_sprintf("%.0f", volume_ml);
+            volume_flow_ml: !lambda return str_sprintf("%.0f", volume_flow_ml);
+            volume_weight_ml: !lambda return str_sprintf("%.0f", volume_weight_ml);
+            flags: !lambda return flags;
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          for (auto &k : kw::kegs) k.tick(now);
+
+          // ---- door-open alarm ----
+          if (kw::ui.door_open && !kw::ui.door_alarm &&
+              now - kw::ui.door_open_since > (uint32_t) (id(door_alarm_delay).state * 1000)) {
+            kw::ui.door_alarm = true;
+            kw::ui.silenced = false;
+          }
+
+          // ---- display sleep / wake (OLED burn-in) ----
+          bool busy = (kw::ui.door_alarm && !kw::ui.silenced) || kw::ui.menu || kw::ui.door_open;
+          for (auto &v : kw::ui.keg) busy |= v.pouring;
+          if (busy) {
+            kw::ui.last_activity_ms = now;
+            if (kw::ui.asleep) { id(oled).turn_on(); kw::ui.asleep = false; }
+          }
+          float sleep_s = id(display_sleep).state;
+          if (!kw::ui.asleep && sleep_s > 0 && now - kw::ui.last_activity_ms > (uint32_t) (sleep_s * 1000)) {
+            id(oled).turn_off();
+            kw::ui.asleep = true;
+            kw::ui.menu = false;
+            kw::ui.page = 0;
+          }
+
+  - interval: 1s
+    then:
+      - lambda: |-
+          kw::ui.wifi = wifi::global_wifi_component->is_connected();
+          // bar day: changes at 04:00 local time
+          auto t = id(sntp_time).now();
+          if (t.is_valid()) {
+            int64_t local = (int64_t) t.timestamp + t.timezone_offset() - 4 * 3600;
+            kw::ui.day_key = (uint32_t) (local / 86400);
+          }
+
+          // ---- deliver queued pour records (HA event and/or MQTT) ----
+          int sent = 0;
+          while (!kw::outbox.empty() && sent < 5) {
+            bool api = kw::api_up(), mq = kw::mqtt_up();
+            if (!api && !mq && !kw::test_link) break;
+            const kw::OutRecord &o = kw::outbox.front();
+            if (kw::test_link) kw::test_delivered(o);   // sim self-test only
+            if (mq) kw::mqtt_publish(std::string("${pour_topic}"),
+                                     kw::to_json(o, App.get_name()));
+            if (api) {
+              auto nn = [](float v) { return std::isnan(v) ? -1.0f : v * 1000.0f; };
+              id(publish_pour_event).execute(o.r.port, (int) o.pour_id, (int) o.keg_id, o.beer,
+                                             kw::iso8601(o.epoch), o.r.duration_ms / 1000.0f,
+                                             o.r.volume_l * 1000.0f, nn(o.r.volume_flow_l),
+                                             nn(o.r.volume_weight_l), kw::flags_str(o.r.flags));
+            }
+            kw::outbox.pop_front();
+            sent++;
+          }
