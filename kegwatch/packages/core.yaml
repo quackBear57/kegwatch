@@ -329,7 +329,7 @@ number:
     entity_category: config
     optimistic: true
     restore_value: true
-    initial_value: 10
+    initial_value: 9.1 #20 lb
     min_value: 0.5
     max_value: 100
     step: 0.1
