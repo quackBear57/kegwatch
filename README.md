@@ -1,3 +1,6 @@
+
+
+```
                     ┌───────────────┐
                     │   (antenna)   │
              EN  ─┤ ●             ● ├─ D23   DOOR (reed to GND)
@@ -16,8 +19,19 @@
             GND  ─┤ GND       GND  ├─ GND
    5 V from buck ─┤ VIN       3V3  ├─ 3.3 V bus (HX711 VDD, DS18B20, pull-ups, OLED)
                     └─────[USB]─────┘
-  Keg port 	HX711 DT 	HX711 SCK 	Flow
-K1 	GPIO36 (VP) 	GPIO25 	GPIO32
-K2 	GPIO39 (VN) 	GPIO26 	GPIO33
-K3 	GPIO34 	GPIO27 	GPIO5
-K4 	GPIO35 	GPIO14 	GPIO15
+```
+
+| Keg port | HX711 DT | HX711 SCK | Flow |
+|---|---|---|---|
+| K1 | GPIO36 (VP) | GPIO25 | GPIO32 |
+| K2 | GPIO39 (VN) | GPIO26 | GPIO33 |
+| K3 | GPIO34 | GPIO27 | GPIO5 |
+| K4 | GPIO35 | GPIO14 | GPIO15 |
+
+| Function | GPIO | Function | GPIO |
+|---|---|---|---|
+| OLED SDA / SCL | 21 / 22 | Door | 23 |
+| NEXT / OK | 18 / 19 | Temp (DS18B20) | 17 |
+| Light MOSFET PWM | 4 | free | 2, 12, 13, 16 |
+8.67 L) and
+   the beer name. Pour a few glasses and the flow K-factor tunes itself.
