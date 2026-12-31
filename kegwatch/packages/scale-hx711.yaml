@@ -6,7 +6,7 @@ sensor:
     dout_pin: GPIO${dout}
     clk_pin: GPIO${sck}
     gain: 128
-    update_interval: 200ms
+    update_interval: 500ms
     filters:
       - median:
           window_size: 5
